@@ -331,7 +331,7 @@ def test_unknown_model_name_is_rejected_not_silently_rerouted(tmp_path):
             assert mock.calls == []
 
             # 所有合法写法都不受影响
-            for ok in ("thalamus/auto", "thalamus/fast", "thalamus/code-3", "thalamus/vision",
+            for ok in ("thalamus/auto", "thalamus/fast", "thalamus/live", "thalamus/code-3", "thalamus/vision",
                        "deepseek-v4.1-flash", "THALAMUS/AUTO"):
                 r = await client.post("/v1/chat/completions", json=body("hi", model=ok), headers=H)
                 assert r.status_code == 200, (ok, r.text)

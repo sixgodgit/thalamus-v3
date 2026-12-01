@@ -41,6 +41,7 @@ MODEL           = thalamus/auto
 |---|---|
 | `thalamus/auto` | 自动判断任务与难度（推荐） |
 | `thalamus/fast` | 更看重速度 |
+| `thalamus/live` | 保留任务分类，质量够用时优先选响应快的模型；适合 GPT-Live |
 | `thalamus/pro` | 按最高难度挑模型 |
 | `thalamus/code`、`thalamus/reason-3` … | 指定任务（可带难度 1-3） |
 | `glm-5.3`、`kimi-k2.7-code` … | 指定具体模型，网关只在提供它的渠道间选择与容错 |
@@ -51,6 +52,8 @@ MODEL           = thalamus/auto
 响应头里不暴露具体用的是哪个渠道。
 
 ### Hermes / Conduit 的自动分类与响应速度
+
+在 GPT-Live 对应的模型配置中选择 `thalamus/live`。它仍区分闲聊、推理、代码、看图和工具任务；对于质量达到任务要求的候选，优先使用预计完成时间较短的模型。若客户端对每一步固定传 `reasoning_effort: high`，`live` 会按实际任务难度把上游推理强度封顶为 `low` 或 `medium`；明确的深度任务仍保留高难度。普通 Hermes 工作流可继续使用 `thalamus/auto`。`thalamus/fast` 会固定为 `chat/1`，带工具或图片的语音任务应使用 `thalamus/live`。
 
 `thalamus/auto` 根据最新的用户消息、图片、本轮工具调用、`reasoning_effort` 和输入长度分类，不额外调用模型：
 

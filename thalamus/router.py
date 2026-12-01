@@ -257,6 +257,14 @@ class Router:
             ranked, too_slow = too_slow, []
         rejected.extend(too_slow)
         ranked.sort(key=lambda x: x.score, reverse=True)
+        if "live" in intent.signals:
+            # GPT-Live 一步往往会串起多次模型调用。先守住任务的够用质量线，
+            # 再按预计完成时间选快的；质量不足的候选仍留在末尾供换家容错。
+            qualified = [c for c in ranked if c.quality >= need - 0.2]
+            if qualified:
+                qualified.sort(key=lambda c: (c.latency_s, c.cost, -c.quality))
+                qualified_ids = {id(c) for c in qualified}
+                ranked = qualified + [c for c in ranked if id(c) not in qualified_ids]
         return RoutePlan(intent=intent, mode=mode, ranked=ranked, rejected=rejected)
 
     def _hard_filter(

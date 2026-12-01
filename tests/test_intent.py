@@ -182,6 +182,27 @@ def test_alias_and_effort():
     assert _intent("写一个快排", reasoning_effort="high").difficulty == 3
 
 
+def test_live_ignores_client_high_effort_but_keeps_task_evidence():
+    alias = parse_alias("thalamus/live", None)
+    assert alias == (None, None, 3.0)
+    assert parse_alias("thalamus/auto", "live") == alias
+
+    def live(content, **body_kw):
+        body = {"messages": [{"role": "user", "content": content}],
+                "reasoning_effort": "high", **body_kw}
+        return classify(extract(body, "k"), 120_000, *alias)
+
+    assert live("你好").label() == "chat/1"
+    assert live("为什么下雨？简单解释").label() == "reason/1"
+    assert live("证明：对任意正整数 n，n^3 - n 能被 6 整除").label() == "reason/2"
+    assert live("请深入分析并证明：对任意正整数 n，n^3 - n 能被 6 整除，逐步推导每个步骤").label() == "reason/3"
+    assert live("写一个 Python 函数").label() == "code/1"
+    assert live("帮我预订停车位", tools=[{"type": "function", "function": {"name": "parking_book"}}]).label() == "agent/1"
+    image = [{"type": "text", "text": "图里写了什么"},
+             {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}}]
+    assert live(image).label() == "vision/1"
+
+
 def test_difficulty_scales():
     easy = _intent("python 怎么读文件")
     hard = _intent("帮我从零实现一个分布式任务队列，整个项目包括调度、重试、持久化，用 python 写，要求完整实现")

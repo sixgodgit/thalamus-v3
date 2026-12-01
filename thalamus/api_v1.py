@@ -99,7 +99,9 @@ async def list_models(request: Request):
         return {"id": name, "object": "model", "owned_by": "thalamus", **caps(pool)}
 
     vision = [m for m in usable if m.vision]
-    data: list[dict[str, Any]] = [alias("thalamus/auto", usable), alias("thalamus/fast", usable)]
+    data: list[dict[str, Any]] = [
+        alias("thalamus/auto", usable), alias("thalamus/fast", usable), alias("thalamus/live", usable)
+    ]
     if key.plan == "pro":
         data.append(alias("thalamus/pro", usable))
     data += [alias(f"thalamus/{t}", vision if t == "vision" else usable) for t in sorted(TASK_ALIASES)]

@@ -11,13 +11,13 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .features import Features
 
 TASK_ALIASES = {"chat", "code", "agent", "reason", "vision", "long", "utility"}
-# thalamus/<这些> 都是合法的 model 名（auto/fast/pro 是档位，其余是任务别名）
-ALIAS_NAMES = TASK_ALIASES | {"auto", "fast", "pro"}
+# thalamus/<这些> 都是合法的 model 名（auto/fast/live/pro 是档位，其余是任务别名）
+ALIAS_NAMES = TASK_ALIASES | {"auto", "fast", "live", "pro"}
 
 
 def _en(words: str) -> str:
@@ -185,7 +185,7 @@ def _effort(f: Features, d: int) -> int:
 
 
 def parse_alias(model: str | None, header_task: str | None) -> tuple[str | None, int | None, float]:
-    """thalamus/code、thalamus/reason-3、thalamus/fast、thalamus/pro。返回 (task, difficulty, latency_boost)。"""
+    """解析任务别名和档位；live 保留自动分类，只提高响应速度的优先级。"""
     raw = (header_task or "").strip().lower()
     if not raw and model:
         m = model.strip().lower()
@@ -195,6 +195,8 @@ def parse_alias(model: str | None, header_task: str | None) -> tuple[str | None,
         return None, None, 1.0
     if raw == "fast":
         return "chat", 1, 3.0
+    if raw == "live":
+        return None, None, 3.0
     if raw == "pro":
         return None, 3, 1.0
     name, _, lvl = raw.partition("-")
@@ -266,6 +268,24 @@ def _score(f: Features) -> _Scores:
 
 
 def classify(
+    f: Features,
+    long_threshold: int,
+    alias_task: str | None = None,
+    alias_difficulty: int | None = None,
+    latency_boost: float = 1.0,
+) -> Intent:
+    # 语音档位把客户端的全局 effort 当生成预算，而非任务本身的难度证据。
+    # 深度词、数学、代码规模和工具循环仍能独立升档。
+    live = latency_boost > 1.0 and alias_task is None
+    classified = replace(f, reasoning_effort=None) if live else f
+    intent = _classify(classified, long_threshold, alias_task, alias_difficulty, latency_boost)
+    intent.latency_boost = latency_boost
+    if live:
+        intent.signals.append("live")
+    return intent
+
+
+def _classify(
     f: Features,
     long_threshold: int,
     alias_task: str | None = None,

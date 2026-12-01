@@ -68,6 +68,36 @@ def test_thinking_models_excluded_when_client_drops_reasoning_content(tmp_path):
     run(go())
 
 
+def test_live_caps_forwarded_effort_by_actual_task_difficulty(tmp_path):
+    async def go():
+        mock = MockUpstream()
+        async with gateway(tmp_path, mock) as (_, client, _):
+            key = await new_key(client, allowed_models=["deepseek-v4.1-flash"])
+            prompts = [
+                ("你好", "high", "chat/1", "low"),
+                ("证明：对任意正整数 n，n^3 - n 能被 6 整除", "high", "reason/2", "medium"),
+                ("请深入分析并证明：对任意正整数 n，n^3 - n 能被 6 整除，逐步推导每个步骤", "high", "reason/3", "high"),
+            ]
+            for prompt, effort, task, forwarded in prompts:
+                r = await client.post("/v1/chat/completions", headers=auth(key),
+                                      json=body(prompt, model="thalamus/live", reasoning_effort=effort))
+                assert r.status_code == 200, r.text
+                assert r.headers["x-thalamus-task"] == task
+                assert mock.calls[-1]["payload"]["reasoning_effort"] == forwarded
+
+            r = await client.post("/v1/chat/completions", headers=auth(key),
+                                  json=body("你好", model="thalamus/live", reasoning={"effort": "high"}))
+            assert r.status_code == 200, r.text
+            assert mock.calls[-1]["payload"]["reasoning"]["effort"] == "low"
+
+            r = await client.post("/v1/chat/completions", headers=auth(key),
+                                  json=body("你好", model="thalamus/auto", reasoning_effort="high"))
+            assert r.status_code == 200, r.text
+            assert mock.calls[-1]["payload"]["reasoning_effort"] == "high"
+
+    run(go())
+
+
 def test_model_incompatible_400_switches_model_instead_of_failing(tmp_path):
     """兜底：万一判断失准、400 还是回来了，也要换个模型重做，而不是把 400 交出去。
     并且同一个模型在别的渠道上还是同一个模型，不该再白试一遍。"""
@@ -384,7 +414,7 @@ def test_admin_and_key_lifecycle(tmp_path):
             by_id = {m["id"]: m for m in models}
             biggest = max(m["context_length"] for m in models if not m["id"].startswith("thalamus/"))
             assert biggest == 1_000_000
-            for name in ("thalamus/auto", "thalamus/fast", "thalamus/pro", "thalamus/code", "thalamus/long"):
+            for name in ("thalamus/auto", "thalamus/fast", "thalamus/live", "thalamus/pro", "thalamus/code", "thalamus/long"):
                 a = by_id[name]
                 assert a["context_length"] == a["context_window"] == biggest, (name, a)
                 assert a["max_output_tokens"] > 0, a

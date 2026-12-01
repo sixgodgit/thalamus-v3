@@ -8,7 +8,7 @@ from thalamus.capacity import CapacityTracker
 from thalamus.config import load_settings
 from thalamus.features import extract
 from thalamus.health import HealthBook, QualityLearner, SessionState
-from thalamus.intent import Intent, classify
+from thalamus.intent import Intent, classify, parse_alias
 from thalamus.router import KeyView, Router
 
 STD = KeyView("k", "standard", None, 0)
@@ -176,6 +176,30 @@ def test_latency_deadline_filters_then_degrades_gracefully():
     tight = r.plan(f, classify(f, 120_000, "chat", 1, 3.0), STD)
     assert len(tight.ranked) < len(loose.ranked)
     s.policy.tasks["chat"].deadline_s = 0.0
+
+
+def test_live_picks_fastest_qualified_model_without_losing_capability():
+    s, _, _, r = make()
+    body = {"messages": [{"role": "user", "content": "为什么下雨？简单解释"}],
+            "reasoning_effort": "high"}
+    f = extract(body, "k")
+    live = classify(f, s.policy.long_context_tokens, *parse_alias("thalamus/live", None))
+    p = r.plan(f, live, STD)
+    assert live.label() == "reason/1"
+    assert p.ranked and p.ranked[0].quality >= p.ranked[0].need - 0.2
+    assert p.ranked[0].latency_s == min(
+        c.latency_s for c in p.ranked if c.quality >= c.need - 0.2
+    )
+
+    image = {"messages": [{"role": "user", "content": [
+        {"type": "text", "text": "图里写了什么"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}},
+    ]}], "reasoning_effort": "high"}
+    fi = extract(image, "k")
+    vi = classify(fi, s.policy.long_context_tokens, *parse_alias("thalamus/live", None))
+    pv = r.plan(fi, vi, STD)
+    assert vi.task == "vision" and pv.ranked
+    assert all(c.offer.model.vision for c in pv.ranked)
 
 
 def test_single_huge_request_does_not_buy_the_whole_subscription_window():
