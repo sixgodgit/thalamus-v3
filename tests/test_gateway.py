@@ -68,10 +68,14 @@ def test_thinking_models_excluded_when_client_drops_reasoning_content(tmp_path):
     run(go())
 
 
-def test_live_caps_forwarded_effort_by_actual_task_difficulty(tmp_path):
+def test_auto_controls_effort_only_for_opted_in_upstream(tmp_path):
     async def go():
         mock = MockUpstream()
-        async with gateway(tmp_path, mock) as (_, client, _):
+        s = load_test_settings(tmp_path)
+        for o in s.offers:
+            if o.model.key == "deepseek-v4.1-flash":
+                o.effort_param = "reasoning_effort"
+        async with gateway(tmp_path, mock, settings=s) as (_, client, _):
             key = await new_key(client, allowed_models=["deepseek-v4.1-flash"])
             prompts = [
                 ("你好", "high", "chat/1", "low"),
@@ -80,7 +84,7 @@ def test_live_caps_forwarded_effort_by_actual_task_difficulty(tmp_path):
             ]
             for prompt, effort, task, forwarded in prompts:
                 r = await client.post("/v1/chat/completions", headers=auth(key),
-                                      json=body(prompt, model="thalamus/live", reasoning_effort=effort))
+                                      json=body(prompt, model="thalamus/auto", reasoning_effort=effort))
                 assert r.status_code == 200, r.text
                 assert r.headers["x-thalamus-task"] == task
                 assert mock.calls[-1]["payload"]["reasoning_effort"] == forwarded
@@ -88,12 +92,38 @@ def test_live_caps_forwarded_effort_by_actual_task_difficulty(tmp_path):
             r = await client.post("/v1/chat/completions", headers=auth(key),
                                   json=body("你好", model="thalamus/live", reasoning={"effort": "high"}))
             assert r.status_code == 200, r.text
-            assert mock.calls[-1]["payload"]["reasoning"]["effort"] == "low"
+            assert mock.calls[-1]["payload"]["reasoning_effort"] == "low"
+            assert "reasoning" not in mock.calls[-1]["payload"]
 
             r = await client.post("/v1/chat/completions", headers=auth(key),
-                                  json=body("你好", model="thalamus/auto", reasoning_effort="high"))
+                                  json=body("请深入分析并证明：对任意正整数 n，n^3 - n 能被 6 整除，逐步推导每个步骤",
+                                            model="thalamus/auto", reasoning_effort="low"))
             assert r.status_code == 200, r.text
             assert mock.calls[-1]["payload"]["reasoning_effort"] == "high"
+
+    run(go())
+
+
+def test_auto_plain_text_stream_drops_unverified_effort_fields(tmp_path):
+    async def go():
+        mock = MockUpstream()
+        async with gateway(tmp_path, mock) as (_, client, _):
+            key = await new_key(client, allowed_models=["deepseek-v4.1-flash"])
+            r = await client.post("/v1/chat/completions", headers=auth(key), json=body(
+                [{"type": "input_text", "text": "你好"}], model="thalamus/auto", stream=True,
+                reasoning_effort="high", reasoning={"effort": "high"},
+            ))
+            assert r.status_code == 200, r.text
+            assert r.headers["x-thalamus-task"] == "chat/1"
+            assert "".join(
+                e["choices"][0]["delta"].get("content", "")
+                for e in parse_sse(r.text) if isinstance(e, dict) and e.get("choices")
+            ) == "Hello world"
+            assert "reasoning_effort" not in mock.calls[-1]["payload"]
+            assert "reasoning" not in mock.calls[-1]["payload"]
+            assert mock.calls[-1]["payload"]["messages"][0]["content"] == [
+                {"type": "text", "text": "你好"}
+            ]
 
     run(go())
 
@@ -409,21 +439,17 @@ def test_admin_and_key_lifecycle(tmp_path):
             kid, raw = r.json()["key"]["id"], r.json()["api_key"]
             assert raw.startswith("sk-thl-") and r.json()["key"]["expires_at"]
             models = (await client.get("/v1/models", headers=auth(raw))).json()["data"]
-            assert "kimi-k3" in {m["id"] for m in models}
-            # 别名也必须报出上下文与输出上限，否则客户端只能用自己的默认值（常见 131072 = 131.1k）
+            assert {m["id"] for m in models} == {"thalamus/auto"}
+            # 唯一入口仍要报出上下文与输出上限，否则客户端只能用自己的默认值。
             by_id = {m["id"]: m for m in models}
-            biggest = max(m["context_length"] for m in models if not m["id"].startswith("thalamus/"))
-            assert biggest == 1_000_000
-            for name in ("thalamus/auto", "thalamus/fast", "thalamus/live", "thalamus/pro", "thalamus/code", "thalamus/long"):
-                a = by_id[name]
-                assert a["context_length"] == a["context_window"] == biggest, (name, a)
-                assert a["max_output_tokens"] > 0, a
-            assert by_id["thalamus/vision"]["context_length"] <= biggest  # 只统计能读图的模型
+            a = by_id["thalamus/auto"]
+            assert a["context_length"] == a["context_window"] == 1_000_000
+            assert a["max_output_tokens"] > 0
 
             r = await client.patch(f"/admin/api/keys/{kid}", json={"plan": "standard", "rpm": 5}, headers=C)
             assert r.json()["key"]["plan"] == "standard"
             models = (await client.get("/v1/models", headers=auth(raw))).json()["data"]
-            assert "kimi-k3" not in {m["id"] for m in models}
+            assert {m["id"] for m in models} == {"thalamus/auto"}
 
             assert (await client.patch(f"/admin/api/keys/{kid}", json={"plan": "gold"}, headers=C)).status_code == 400
             assert (await client.patch(f"/admin/api/keys/{kid}", json={"enabled": False}, headers=C)).status_code == 200

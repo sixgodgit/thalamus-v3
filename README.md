@@ -37,14 +37,9 @@ OPENAI_API_KEY  = sk-thl-xxxx
 MODEL           = thalamus/auto
 ```
 
-| model 字段 | 含义 |
-|---|---|
-| `thalamus/auto` | 自动判断任务与难度（推荐） |
-| `thalamus/fast` | 更看重速度 |
-| `thalamus/live` | 保留任务分类，质量够用时优先选响应快的模型；适合 GPT-Live |
-| `thalamus/pro` | 按最高难度挑模型 |
-| `thalamus/code`、`thalamus/reason-3` … | 指定任务（可带难度 1-3） |
-| `glm-5.3`、`kimi-k2.7-code` … | 指定具体模型，网关只在提供它的渠道间选择与容错 |
+`/v1/models` 只展示 `thalamus/auto`。Hermes、Conduit 和 GPT-Live 都配置这个模型 ID，
+文字、语音转写、图片和工具请求共用 `/v1/chat/completions`。旧的 `thalamus/live`、
+`thalamus/fast`、任务别名和具体模型 ID 仍可用于已有配置或排查，但不会出现在客户端模型列表中。
 
 可选请求头：`X-Session-Id`（会话粘性，强烈建议带上，缓存命中更高）、`X-Thalamus-Task`（指定任务）。
 
@@ -53,9 +48,13 @@ MODEL           = thalamus/auto
 
 ### Hermes / Conduit 的自动分类与响应速度
 
-在 GPT-Live 对应的模型配置中选择 `thalamus/live`。它仍区分闲聊、推理、代码、看图和工具任务；对于质量达到任务要求的候选，优先使用预计完成时间较短的模型。若客户端对每一步固定传 `reasoning_effort: high`，`live` 会按实际任务难度把上游推理强度封顶为 `low` 或 `medium`；明确的深度任务仍保留高难度。普通 Hermes 工作流可继续使用 `thalamus/auto`。`thalamus/fast` 会固定为 `chat/1`，带工具或图片的语音任务应使用 `thalamus/live`。
+GPT-Live 和普通 Hermes 工作流都选 `thalamus/auto`。Thalamus 先用本轮文字、图片、
+工具循环和任务范围判断复杂度；简单任务增加速度权重，复杂任务给质量更大空间。
+客户端固定传来的 `reasoning_effort: high` 或 `low` 不再把每一步强行升档或降档。
+推理强度按难度 1/2/3 分别选 `low`/`medium`/`high`；只有已确认接受该参数的
+上游 offer 才会收到它，未确认的上游通过模型选择控制推理能力。
 
-`thalamus/auto` 根据最新的用户消息、图片、本轮工具调用、`reasoning_effort` 和输入长度分类，不额外调用模型：
+`thalamus/auto` 根据最新的用户消息、图片、本轮工具调用和输入长度分类，不额外调用模型：
 
 | 请求 | 任务 |
 |---|---|
@@ -69,7 +68,7 @@ MODEL           = thalamus/auto
 
 一句话要求预订停车场仍是多步骤任务。旧轮次的工具调用或图片不会单独把新问题判成 `agent`/`vision`，但历史图片仍要求上游具备看图能力。
 
-排查慢请求时，先看管理台「请求日志」里的任务、模型、首 token、总耗时和尝试次数；「路由试算」可用脱敏后的消息查看分类和候选排名，不会调用上游。若 Hermes 固定传 `reasoning_effort: high`，短问答也会升到难度 3。若每一步都要等整段回答结束才出现，检查 Hermes 发给网关的请求是否带 `stream: true`，以及反向代理是否关闭 SSE 缓冲。
+排查慢请求时，先看管理台「请求日志」里的任务、模型、首 token、总耗时和尝试次数；「路由试算」可用脱敏后的消息查看分类和候选排名，不会调用上游。若每一步都要等整段回答结束才出现，检查 Hermes 发给网关的请求是否带 `stream: true`，以及反向代理是否关闭 SSE 缓冲。若 GPT-Live 显示泛化的拒绝提示，需要同时查看 Hermes 日志和 Thalamus 请求日志，确认请求是否到达网关。
 
 语音中的工作进度由 Hermes / Conduit 负责反馈。网关只处理模型请求，不知道停车场网站或支付工具当前走到哪一步。
 
@@ -77,6 +76,9 @@ MODEL           = thalamus/auto
 
 - `config/upstreams.yaml`：模型能力与质量先验，以及每个渠道提供哪些模型、价格、订阅窗口
 - `config/policy.yaml`：key 默认额度、订阅"影子价格"曲线、任务价值表、熔断、学习
+
+如已实测某个上游 offer 支持强度参数，可在该 offer 配置 `effort_param: reasoning_effort`
+或 `effort_param: reasoning.effort`；默认 `none`，避免把客户端参数透传给不兼容的模型。
 
 改完在管理台"学习与配置"页点**重载配置**即可，不需要重启。配置有错时不会生效。
 

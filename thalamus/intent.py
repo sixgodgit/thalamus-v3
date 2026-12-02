@@ -4,14 +4,14 @@
   ① 显式指定（model 别名 / X-Thalamus-Task 头）
   ② 结构信号（带图片、超长上下文、工具调用循环中）—— 这些是确定的
   ③ 多信号打分（代码 / 推理 / 工具型任务），分数最高且过阈值者胜
-  ④ 难度 1-3。衡量"要多聪明"，不是"请求多大" —— 规模词、推理深度、工具步数、
-     reasoning_effort。上下文长度只在真正罕见的量级（>200K）上算一档。
+  ④ 难度 1-3。衡量"要多聪明"，不是"请求多大" —— 看规模词、推理深度、工具步数；
+     不用客户端全局 reasoning_effort。上下文长度只在真正罕见的量级（>200K）上算一档。
   ⑤ 置信度低的短追问（"继续""好的"）沿用同会话上一轮的任务
 """
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from .features import Features
 
@@ -174,18 +174,8 @@ def _clamp(d: int, hi: int = 3) -> int:
     return max(1, min(d, hi))
 
 
-def _effort(f: Features, d: int) -> int:
-    if f.reasoning_effort in ("high", "xhigh", "max"):
-        return 3
-    if f.reasoning_effort == "medium":
-        return max(d, 2)
-    if f.reasoning_effort in ("low", "minimal", "none"):
-        return 1
-    return d
-
-
 def parse_alias(model: str | None, header_task: str | None) -> tuple[str | None, int | None, float]:
-    """解析任务别名和档位；live 保留自动分类，只提高响应速度的优先级。"""
+    """解析旧别名；公开入口统一为 auto，live 与 auto 等价。"""
     raw = (header_task or "").strip().lower()
     if not raw and model:
         m = model.strip().lower()
@@ -196,7 +186,7 @@ def parse_alias(model: str | None, header_task: str | None) -> tuple[str | None,
     if raw == "fast":
         return "chat", 1, 3.0
     if raw == "live":
-        return None, None, 3.0
+        return None, None, 1.0
     if raw == "pro":
         return None, 3, 1.0
     name, _, lvl = raw.partition("-")
@@ -274,24 +264,8 @@ def classify(
     alias_difficulty: int | None = None,
     latency_boost: float = 1.0,
 ) -> Intent:
-    # 语音档位把客户端的全局 effort 当生成预算，而非任务本身的难度证据。
-    # 深度词、数学、代码规模和工具循环仍能独立升档。
-    live = latency_boost > 1.0 and alias_task is None
-    classified = replace(f, reasoning_effort=None) if live else f
-    intent = _classify(classified, long_threshold, alias_task, alias_difficulty, latency_boost)
-    intent.latency_boost = latency_boost
-    if live:
-        intent.signals.append("live")
-    return intent
-
-
-def _classify(
-    f: Features,
-    long_threshold: int,
-    alias_task: str | None = None,
-    alias_difficulty: int | None = None,
-    latency_boost: float = 1.0,
-) -> Intent:
+    # 客户端的全局 effort 不是本轮任务的难度证据。尤其 GPT-Live 会在
+    # 闲聊、看图和工具调用上复用同一个值；复杂度由内容和结构决定。
     text = f.last_user
     s = _score(f)
     signals = s.signals
@@ -335,10 +309,10 @@ def _classify(
     # ② 结构
     if f.last_user_images or (f.n_images and _VISUAL_REF.search(text.lower())):
         d = reason_difficulty() if s.reason >= 2.4 else code_difficulty() if s.code >= 3 else base_difficulty()
-        return Intent("vision", _effort(f, _clamp(d)), 0.95, "structure", signals + [f"images:{f.n_images}"])
+        return Intent("vision", _clamp(d), 0.95, "structure", signals + [f"images:{f.n_images}"])
     if f.est_tokens >= long_threshold:
         d = 2 + (1 if s.reason >= 2.4 or s.code >= 3 or f.est_tokens > 400_000 else 0)
-        return Intent("long", _effort(f, _clamp(d)), 0.9, "structure", signals + [f"tokens:{f.est_tokens}"])
+        return Intent("long", _clamp(d), 0.9, "structure", signals + [f"tokens:{f.est_tokens}"])
     if f.has_tools and f.in_tool_loop:
         # 用本轮的工具步数，不用声明的工具数量：后者是客户端配置
         # （编码 agent 每次都声明 15-20 个），对"这次难不难"没有任何信息。
@@ -347,30 +321,30 @@ def _classify(
             d += 1
         if f.loop_depth >= 15 or s.big:
             d += 1
-        return Intent("agent", _effort(f, _clamp(d)), 0.9, "structure",
+        return Intent("agent", _clamp(d), 0.9, "structure",
                       signals + [f"tool_loop:{f.loop_depth}"])
 
     if f.has_tools and _action_intent(text):
-        return Intent("agent", _effort(f, 1), 0.85, "rule", signals + ["action_intent"])
+        return Intent("agent", 1, 0.85, "rule", signals + ["action_intent"])
 
     # ③ 打分
     if _FOLLOWUP.match(text) or (len(text.strip()) <= 4 and s.code == 0 and s.reason == 0 and s.utility == 0):
-        return Intent("chat", _effort(f, 1), 0.1, "rule", signals + ["followup"])
+        return Intent("chat", 1, 0.1, "rule", signals + ["followup"])
     if s.utility_head and s.utility >= 2.2 and s.code < 3:
         # "总结/翻译 + 一段材料"：材料里的词不应决定任务
         d = 1 + (1 if len(text) > 6000 else 0)
-        return Intent("utility", _clamp(_effort(f, d), 2), min(1.0, s.utility / 5), "rule", signals + [f"utility:{s.utility:.1f}"])
+        return Intent("utility", _clamp(d, 2), min(1.0, s.utility / 5), "rule", signals + [f"utility:{s.utility:.1f}"])
     if s.code >= 3 and s.code >= s.reason * 0.8:
-        return Intent("code", _effort(f, code_difficulty()), min(1.0, s.code / 7), "rule", signals + [f"code:{s.code:.1f}"])
+        return Intent("code", code_difficulty(), min(1.0, s.code / 7), "rule", signals + [f"code:{s.code:.1f}"])
     if s.reason >= 2.4:
-        return Intent("reason", _effort(f, reason_difficulty()), min(1.0, s.reason / 6), "rule", signals + [f"reason:{s.reason:.1f}"])
+        return Intent("reason", reason_difficulty(), min(1.0, s.reason / 6), "rule", signals + [f"reason:{s.reason:.1f}"])
     if s.utility >= 2.2 and s.code < 3:
         d = 1 + (1 if len(text) > 6000 else 0)
-        return Intent("utility", _clamp(_effort(f, d), 2), min(1.0, s.utility / 5), "rule", signals + [f"utility:{s.utility:.1f}"])
+        return Intent("utility", _clamp(d, 2), min(1.0, s.utility / 5), "rule", signals + [f"utility:{s.utility:.1f}"])
     if s.code >= 2:
-        return Intent("code", _effort(f, code_difficulty()), 0.4, "rule", signals + [f"code:{s.code:.1f}"])
+        return Intent("code", code_difficulty(), 0.4, "rule", signals + [f"code:{s.code:.1f}"])
     d = base_difficulty() + (1 if len(text) > 800 else 0)
-    return Intent("chat", _effort(f, _clamp(d)), 0.4, "rule", signals)
+    return Intent("chat", _clamp(d), 0.4, "rule", signals)
 
 
 def inherit(intent: Intent, prev_task: str | None, prev_difficulty: int | None) -> Intent:

@@ -223,7 +223,10 @@ class Router:
 
             c.cost = cost
             c.latency_s = self.health.ttft(offer) + out / max(self.health.tps(offer), 1.0)
-            c.latency_cost = tp.usd_per_sec * c.latency_s * intent.latency_boost
+            # 简单任务优先速度，复杂任务给质量更大空间。客户端的全局 effort
+            # 不参与这条决策，难度由本轮内容/结构算出。
+            boost = max(intent.latency_boost, 3.0 if d == 1 else 1.5 if d == 2 else 1.0)
+            c.latency_cost = tp.usd_per_sec * c.latency_s * boost
             # 风险成本有两项来源，语义不同：
             #   传输失败（上游 5xx/超时）→ 换家重试，损失≈这次的价值
             #   内容不合格（验证器判坏）→ 整轮白做且要重来，损失≈价值 + 再付一次成本
@@ -257,14 +260,6 @@ class Router:
             ranked, too_slow = too_slow, []
         rejected.extend(too_slow)
         ranked.sort(key=lambda x: x.score, reverse=True)
-        if "live" in intent.signals:
-            # GPT-Live 一步往往会串起多次模型调用。先守住任务的够用质量线，
-            # 再按预计完成时间选快的；质量不足的候选仍留在末尾供换家容错。
-            qualified = [c for c in ranked if c.quality >= need - 0.2]
-            if qualified:
-                qualified.sort(key=lambda c: (c.latency_s, c.cost, -c.quality))
-                qualified_ids = {id(c) for c in qualified}
-                ranked = qualified + [c for c in ranked if id(c) not in qualified_ids]
         return RoutePlan(intent=intent, mode=mode, ranked=ranked, rejected=rejected)
 
     def _hard_filter(

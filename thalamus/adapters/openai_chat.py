@@ -1,7 +1,8 @@
 """OpenAI Chat Completions 方言（DeepSeek、GLM Coding Plan、OpenCode Go 的大部分模型）。
 
 策略是"近乎原样透传"：tools、tool_choice、图片、response_format 等字段不做有损转换，
-只改 model、强制流式并要求返回 usage、按 key 限制 max_tokens。
+但把 Responses 风格的 input_text 转为 Chat Completions 的 text 内容块；
+再改 model、强制流式并要求返回 usage、按 key 限制 max_tokens。
 """
 from __future__ import annotations
 
@@ -13,9 +14,28 @@ from .base import Adapter, CallContext, ThinkSplitter, resolve_max_tokens
 _DROP = {
     "model", "stream", "stream_options", "max_tokens", "max_completion_tokens",
     "policy", "session_id", "thalamus",
+    "reasoning_effort", "reasoning",  # 上游未声明支持时不能透传客户端全局推理参数
     "n",  # 多份候选回答会成倍消耗，而网关只转发第一份
 }
 _DELTA_KNOWN = {"role", "content", "reasoning_content", "reasoning", "tool_calls"}
+
+
+def _chat_messages(messages: Any) -> Any:
+    if not isinstance(messages, list):
+        return messages
+    out = []
+    for msg in messages:
+        if not isinstance(msg, dict) or not isinstance(msg.get("content"), list):
+            out.append(msg)
+            continue
+        blocks = [
+            {"type": "text", "text": part.get("text", "")}
+            if isinstance(part, dict) and part.get("type") in ("input_text", "output_text")
+            else part
+            for part in msg["content"]
+        ]
+        out.append({**msg, "content": blocks})
+    return out
 
 
 def parse_usage(u: dict[str, Any] | None) -> Usage | None:
@@ -51,6 +71,12 @@ class OpenAIChatAdapter(Adapter):
 
     def build(self, body: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         p = {k: v for k, v in body.items() if k not in _DROP}
+        if "messages" in p:
+            p["messages"] = _chat_messages(p["messages"])
+        if ctx.reasoning_effort and self.offer.effort_param == "reasoning_effort":
+            p["reasoning_effort"] = ctx.reasoning_effort
+        elif ctx.reasoning_effort and self.offer.effort_param == "reasoning.effort":
+            p["reasoning"] = {"effort": ctx.reasoning_effort}
         p.update(self.offer.extra_body)
         p["model"] = self.offer.upstream
         p["stream"] = True

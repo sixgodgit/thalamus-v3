@@ -46,5 +46,5 @@
 {"id": "st-tools-chat-1", "lang": "zh", "body": {"messages": [{"role": "user", "content": "你好"}], "tools": [{"type": "function", "function": {"name": "search"}}]}, "expect": "chat"}
 {"id": "st-long-1", "lang": "zh", "text": "请阅读以下材料并回答问题。", "repeat": 20000, "expect": "long"}
 {"id": "st-alias-1", "lang": "en", "body": {"model": "thalamus/reason-3", "messages": [{"role": "user", "content": "hi"}]}, "expect": "reason", "difficulty": [3, 3]}
-{"id": "st-effort-1", "lang": "zh", "body": {"reasoning_effort": "high", "messages": [{"role": "user", "content": "用 python 写个排序"}]}, "expect": "code", "difficulty": [3, 3]}
+{"id": "st-effort-1", "lang": "zh", "body": {"reasoning_effort": "high", "messages": [{"role": "user", "content": "用 python 写个排序"}]}, "expect": "code", "difficulty": [1, 1]}
 {"id": "st-json-1", "lang": "en", "body": {"response_format": {"type": "json_object"}, "messages": [{"role": "user", "content": "Classify the sentiment: great product, fast shipping"}]}, "expect": "utility"}

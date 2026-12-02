@@ -67,6 +67,36 @@ def test_openai_payload_passthrough():
     assert "session_id" not in p and "n" not in p and p["max_tokens"] == 50
 
 
+def test_effort_is_generated_only_for_supported_offer_format():
+    o = offer("deepseek-v4.1-flash@deepseek")
+    ad = OpenAIChatAdapter(o, None)
+    body = {"messages": [{"role": "user", "content": "你好"}],
+            "reasoning_effort": "high", "reasoning": {"effort": "high"}}
+    p = ad.build(body, CallContext("s", "r", reasoning_effort="low"))
+    assert "reasoning_effort" not in p and "reasoning" not in p
+
+    o.effort_param = "reasoning_effort"
+    p = ad.build(body, CallContext("s", "r", reasoning_effort="medium"))
+    assert p["reasoning_effort"] == "medium" and "reasoning" not in p
+
+    o.effort_param = "reasoning.effort"
+    p = ad.build(body, CallContext("s", "r", reasoning_effort="low"))
+    assert p["reasoning"] == {"effort": "low"} and "reasoning_effort" not in p
+
+
+def test_responses_text_blocks_are_normalized_for_chat_upstream():
+    ad = OpenAIChatAdapter(offer("deepseek-v4.1-flash@deepseek"), None)
+    messages = [{"role": "user", "content": [
+        {"type": "input_text", "text": "你好"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}},
+    ]}]
+    p = ad.build({"messages": messages}, CallContext("s", "r"))
+    assert p["messages"][0]["content"] == [
+        {"type": "text", "text": "你好"}, messages[0]["content"][1],
+    ]
+    assert messages[0]["content"][0]["type"] == "input_text"
+
+
 def test_extra_body_overrides_client_params():
     """实测发现 kimi-k2.7-code 只接受 temperature=1，别的值直接 400 且不可重试。
     网关原样透传客户端参数，所以必须让 offer 的 extra_body 压过客户端的值。"""

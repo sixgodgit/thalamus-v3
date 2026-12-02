@@ -203,6 +203,8 @@ class Offer:
     min_max_tokens: int
     extra_body: dict[str, Any]
     enabled: bool
+    # 只有确认该渠道接受推理强度字段时才发送；不同渠道的同一模型可能不兼容。
+    effort_param: str = "none"  # none | reasoning_effort | reasoning.effort
 
     @property
     def key(self) -> str:
@@ -438,6 +440,11 @@ def _channels(raw: dict[str, Any], models: dict[str, ModelSpec]) -> tuple[dict[s
             odialect = o.get("dialect", dialect)
             if odialect not in DIALECTS:
                 raise ConfigError(f"offer {mkey}@{cid}: unknown dialect {odialect}")
+            effort_param = str(o.get("effort_param", "none"))
+            if effort_param not in ("none", "reasoning_effort", "reasoning.effort"):
+                raise ConfigError(f"offer {mkey}@{cid}: unknown effort_param {effort_param}")
+            if effort_param != "none" and odialect != "openai_chat":
+                raise ConfigError(f"offer {mkey}@{cid}: effort_param requires openai_chat dialect")
             price = _price(o.get("price") or o.get("list_price"))
             if price is None:
                 raise ConfigError(f"offer {mkey}@{cid}: price/list_price required")
@@ -462,6 +469,7 @@ def _channels(raw: dict[str, Any], models: dict[str, ModelSpec]) -> tuple[dict[s
                     min_max_tokens=int(o.get("min_max_tokens", 0)),
                     extra_body=dict(o.get("extra_body") or {}),
                     enabled=bool(o.get("enabled", True)),
+                    effort_param=effort_param,
                 )
             )
     return channels, offers

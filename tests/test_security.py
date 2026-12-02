@@ -239,7 +239,7 @@ def test_region_whitelist_is_a_hard_boundary(tmp_path):
 
             # 只在 us 渠道上架的模型，对 cn key 不可见也不可点名
             ids = {m["id"] for m in (await client.get("/v1/models", headers=HCN)).json()["data"]}
-            assert "glm-5.3-flash" in ids and "kimi-k2.7-code" not in ids and "minimax-m3" not in ids
+            assert ids == {"thalamus/auto"}
             n = len(mock.calls)
             r = await client.post("/v1/chat/completions", json=body("hi", model="kimi-k2.7-code"), headers=HCN)
             assert r.status_code >= 400 and len(mock.calls) == n
@@ -262,7 +262,7 @@ def test_region_whitelist_is_a_hard_boundary(tmp_path):
             r = await client.patch(f"/admin/api/keys/{kid}", json={"allowed_regions": None}, headers=ADMIN)
             assert r.json()["key"]["allowed_regions"] is None
             ids = {m["id"] for m in (await client.get("/v1/models", headers=HUS)).json()["data"]}
-            assert {"kimi-k2.7-code", "glm-5.3-flash"} <= ids
+            assert ids == {"thalamus/auto"}
 
     run(go())
 
@@ -284,7 +284,7 @@ def test_min_context_is_a_hard_boundary(tmp_path):
                 assert r.status_code >= 400, (m, r.status_code)
             assert mock.calls == [], mock.calls[:2]
             ids = {m["id"] for m in (await client.get("/v1/models", headers=H)).json()["data"]}
-            assert "deepseek-v4.1-flash" in ids and not ids & set(short)
+            assert ids == {"thalamus/auto"}
             r = await client.post("/v1/chat/completions", json=body("写个快排"), headers=H)
             assert r.status_code == 200 and mock.calls[-1]["model"] in ("deepseek-flash", "deepseek-v4.1-flash")
 

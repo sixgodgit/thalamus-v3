@@ -231,6 +231,7 @@ class CallContext:
     request_id: str
     max_output_cap: int = 0
     context_room: int = 0  # 该模型窗口里输入之外还剩多少 token；0 = 未知/不限
+    reasoning_effort: str | None = None  # Thalamus 按任务难度选出的强度
 
 
 def resolve_max_tokens(

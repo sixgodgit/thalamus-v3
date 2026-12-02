@@ -9,7 +9,6 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .config import ModelSpec
 from .engine import Engine
-from .intent import TASK_ALIASES
 from .store import ApiKey
 from .types import GatewayError, UpstreamError
 
@@ -98,18 +97,9 @@ async def list_models(request: Request):
     def alias(name: str, pool: list[ModelSpec]) -> dict[str, Any]:
         return {"id": name, "object": "model", "owned_by": "thalamus", **caps(pool)}
 
-    vision = [m for m in usable if m.vision]
-    data: list[dict[str, Any]] = [
-        alias("thalamus/auto", usable), alias("thalamus/fast", usable), alias("thalamus/live", usable)
-    ]
-    if key.plan == "pro":
-        data.append(alias("thalamus/pro", usable))
-    data += [alias(f"thalamus/{t}", vision if t == "vision" else usable) for t in sorted(TASK_ALIASES)]
-    data += [
-        {"id": m.key, "object": "model", "owned_by": "thalamus", **caps([], m.context, m.max_output)}
-        for m in usable
-    ]
-    return {"object": "list", "data": data}
+    # 客户端只需配置一个模型 ID。旧别名和具体模型 ID 继续接受，供已有配置
+    # 与管理调试使用，但不再让模型选择器展示一大串入口。
+    return {"object": "list", "data": [alias("thalamus/auto", usable)]}
 
 
 @router.post("/chat/completions")

@@ -421,19 +421,8 @@ class Call:
     async def prepare(self, session_header: str | None, task_header: str | None) -> None:
         e = self.engine
         self.f, self.intent, self.prev, pinned = e.understand(self.body, self.key.id, session_header, task_header)
-        if "live" in self.intent.signals and self.intent.difficulty < 3:
-            # Hermes/GPT-Live 有时对每一步都固定传 high。语音档位按本轮任务
-            # 难度封顶实际发给上游的 effort，避免分类已是轻任务却仍长时间思考。
-            cap = "low" if self.intent.difficulty == 1 else "medium"
-            levels = {"none": 0, "minimal": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
-            if self.f.reasoning_effort in levels and levels[self.f.reasoning_effort] > levels[cap]:
-                self.body = dict(self.body)
-                if "reasoning_effort" in self.body:
-                    self.body["reasoning_effort"] = cap
-                if isinstance(self.body.get("reasoning"), dict):
-                    self.body["reasoning"] = {**self.body["reasoning"], "effort": cap}
-                self.f.reasoning_effort = cap
-                self.intent.signals.append(f"effort_cap:{cap}")
+        # 客户端传来的 high/low 不决定难度。实际发给上游的强度在适配器中
+        # 按本轮难度生成，而且只对明确声明支持该字段的渠道发送。
         # 代码块语法检查只对 code/agent 开（其他任务里的代码块多是片段，误报率高），
         # 顺带也限制了为检查而缓存输出文本的内存开销。
         self.outcome = oc.OutcomeTracker(
@@ -591,7 +580,7 @@ class Call:
 
     async def _try(self, c: Candidate, timeout: float) -> tuple[Any, list[Delta], float]:
         e = self.engine
-        assert self.f is not None
+        assert self.f is not None and self.intent is not None
         self._begin_attempt(c)
         t = self._attempt_started.get(c.offer.key) or time.perf_counter()
         agen = None
@@ -601,6 +590,7 @@ class Call:
                 self.request_id,
                 self.key.max_output_tokens,
                 context_room=max(0, c.offer.model.context - self.f.est_tokens),
+                reasoning_effort=("low", "medium", "high")[self.intent.difficulty - 1],
             )
             agen = make_adapter(c.offer, e.pool).stream(self.body, ctx)
             first = await asyncio.wait_for(self._first(agen), timeout=timeout)

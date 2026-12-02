@@ -126,7 +126,7 @@ def test_create_channel_takes_effect_without_restart(tmp_path):
             assert mock.calls[-1]["payload"]["model"] == "qwen3-max"
             assert r.headers["x-thalamus-model"] == "qwen3-max"
             ids = {m["id"] for m in (await client.get("/v1/models", headers=h)).json()["data"]}
-            assert "qwen3-max" in ids
+            assert ids == {"thalamus/auto"}
 
             # 也进了自动路由的候选集（订阅渠道闲置时更便宜，所以不一定胜出，但必须参与打分）
             pv = (await client.post("/admin/api/route-preview",

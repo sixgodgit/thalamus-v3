@@ -21,6 +21,8 @@
 #            网关会在路由时把它们排掉（硬约束，理由在管理台路由试算里能看到）。
 #            如果你确认某个 always 模型其实不要求回传，在它下面写 needs_reasoning_echo: false。
 #   tier: standard | pro（pro 模型只有 plan=pro 的 key 能用）
+#   offer.effort_param: none | reasoning_effort | reasoning.effort；仅在该渠道实测支持后启用。
+#            默认 none，避免客户端的全局 effort 透传后被上游 400 拒绝。
 models:
 
   deepseek-v4.1-flash:
